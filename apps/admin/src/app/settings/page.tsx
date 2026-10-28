@@ -1,5 +1,6 @@
 "use client";
 
+import WalletNetworkTabs, { type WalletNetwork } from "@/components/WalletNetworkTabs";
 import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -44,6 +45,7 @@ function formatUsdt(value: number) {
 
 export default function SettingsPage() {
   const router = useRouter();
+  const [network, setNetwork] = useState<WalletNetwork>('TRC20');
   // ── 수수료 설정 ──
   const [swapFee, setSwapFee] = useState("0.1");
   const [withdrawalFee, setWithdrawalFee] = useState("3.0");
@@ -567,13 +569,73 @@ export default function SettingsPage() {
             </div>
           )}
 
+          <WalletNetworkTabs value={network} onChange={setNetwork} idPrefix="settings-network" />
+          <div role="tabpanel" id="settings-network-panel-TRC20" aria-labelledby="settings-network-tab-TRC20" hidden={network !== 'TRC20'}>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+              <div className="bg-[#16161A] border border-[#26262B] rounded-2xl p-6 shadow-lg">
+                <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center mb-3">
+                  <Wallet size={16} className="mr-2 text-[#26A17B]" />
+                  TRC20 입금 RPC 설정
+                </h4>
+                <p className="mb-4 text-[10px] leading-relaxed text-[#8E8E93]">
+                  기본 무료 TRON API를 사용합니다. 속도 또는 한도 문제가 있을 때만 보조 주소를 한 줄에 하나씩 추가하세요. 저장한 주소가 실패하면 기본 무료 주소로 자동 대체됩니다.
+                </p>
+                <form onSubmit={handleSaveTrc20Rpc} className="space-y-3">
+                  <textarea
+                    value={trc20RpcUrls}
+                    onChange={(event) => setTrc20RpcUrls(event.target.value)}
+                    rows={3}
+                    placeholder="https://api.trongrid.io"
+                    className="w-full resize-y rounded-lg border border-[#26262B] bg-[#1C1C21] px-3 py-2.5 font-mono text-xs text-white outline-none focus:border-[#26A17B]"
+                  />
+                  <p className="text-[10px] text-[#8E8E93]">비워 두면 기본 무료 주소만 사용합니다. API 키는 이 칸에 저장하지 마세요.</p>
+                  {trc20RpcMsg && <MsgBox msg={trc20RpcMsg} />}
+                  <button
+                    type="submit"
+                    disabled={savingTrc20Rpc}
+                    className="flex w-full items-center justify-center space-x-2 rounded-lg bg-[#26A17B] py-3 text-sm font-bold text-white transition-colors hover:bg-[#208e60] disabled:opacity-50"
+                  >
+                    {savingTrc20Rpc ? <><RefreshCw size={14} className="animate-spin" /><span>저장 중...</span></> : <><Save size={14} /><span>TRC20 RPC 저장</span></>}
+                  </button>
+                </form>
+              </div>
+
+              <div className="bg-[#16161A] border border-[#26262B] rounded-2xl p-6 shadow-lg">
+                <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center mb-3">
+                  <Wallet size={16} className="mr-2 text-[#00D2FF]" />
+                  TRON 핫월렛 · USDT 모으기
+                </h4>
+                <p className="mb-4 text-[10px] leading-relaxed text-[#8E8E93]">
+                  회원 지갑에 TRX 가스비를 대납하고 TRC20 USDT를 받는 회사 지갑입니다. 지갑 모으기 화면에서 한도 설정, 온체인 검토와 수동 실행을 진행하세요.
+                </p>
+                <div className="mb-3 rounded-lg border border-[#26262B] bg-[#0C0C0E] p-3">
+                  <p className="text-[10px] font-bold text-[#8E8E93]">현재 TRON 핫월렛</p>
+                  <p className="mt-1 break-all font-mono text-xs text-[#00D2FF]">{tronHotWallet || "미설정"}</p>
+                </div>
+                <input
+                  type="password"
+                  value={tronPrivateKey}
+                  onChange={(event) => setTronPrivateKey(event.target.value)}
+                  placeholder="기존 TRON 개인키 가져오기 (선택)"
+                  className="mb-3 w-full rounded-lg border border-[#26262B] bg-[#1C1C21] px-3 py-2.5 font-mono text-xs text-white outline-none focus:border-[#00D2FF]"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" disabled={tronSetupSaving} onClick={() => void setupTronHotWallet("IMPORT")} className="rounded-lg border border-[#00D2FF]/40 py-2.5 text-xs font-bold text-[#00D2FF] disabled:opacity-50">개인키 가져오기</button>
+                  <button type="button" disabled={tronSetupSaving} onClick={() => void setupTronHotWallet("GENERATE")} className="rounded-lg bg-[#00D2FF] py-2.5 text-xs font-bold text-[#0B0E11] disabled:opacity-50">새 지갑 생성</button>
+                </div>
+                {tronSetupMsg && <MsgBox msg={tronSetupMsg} />}
+              </div>
+
+</div>
+          </div>
+          <div role="tabpanel" id="settings-network-panel-BSC20" aria-labelledby="settings-network-tab-BSC20" hidden={network !== 'BSC20'}>
           {/* ━━━━ 섹션 1: 지갑 주소 관리 ━━━━ */}
           <div className="bg-[#16161A] border border-[#30D5C8]/30 rounded-2xl p-6 shadow-lg">
             <div className="flex items-start justify-between mb-4 border-b border-[#26262B] pb-4">
               <div>
                 <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center">
                   <Wallet size={16} className="mr-2 text-[#30D5C8]" />
-                  마스터 지갑 주소 관리
+                  BSC 마스터 지갑 주소 관리
                 </h4>
                 <p className="text-[11px] text-[#8E8E93] mt-1">
                   마스터 핫 지갑과 오프라인 콜드 금고 주소를 등록 및 변경합니다. 저장된 주소는 지갑 관리 페이지에 즉시 반영됩니다.
@@ -592,7 +654,7 @@ export default function SettingsPage() {
             <form onSubmit={handleSaveWallets} className="space-y-5">
               {hotWallet && (
                 <div className="rounded-xl border border-[#30D5C8]/25 bg-[#30D5C8]/8 px-4 py-3">
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-[#30D5C8]">Current Master Wallet</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-[#30D5C8]">BSC Master Wallet</p>
                   <p className="mt-1 break-all font-mono text-sm text-white">{hotWallet}</p>
                 </div>
               )}
@@ -749,6 +811,11 @@ export default function SettingsPage() {
             </form>
           </div>
 
+          </div>
+          <div className="border-t border-[#26262B] pt-6">
+            <h3 className="text-lg font-bold text-white">공통 설정</h3>
+            <p className="mt-1 text-sm text-[#8E8E93]">플랫폼 수수료, 배당과 관리자 계정은 두 네트워크가 함께 사용하는 설정입니다.</p>
+          </div>
           {/* ━━━━ 섹션 2 & 3: 수수료 + 서브관리자 ━━━━ */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="space-y-6">
@@ -836,61 +903,6 @@ export default function SettingsPage() {
                   </button>
                 </form>
               </div>
-              {/* 수수료 설정 */}
-              <div className="bg-[#16161A] border border-[#26262B] rounded-2xl p-6 shadow-lg">
-                <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center mb-3">
-                  <Wallet size={16} className="mr-2 text-[#26A17B]" />
-                  TRC20 입금 RPC 설정
-                </h4>
-                <p className="mb-4 text-[10px] leading-relaxed text-[#8E8E93]">
-                  기본 무료 TRON API를 사용합니다. 속도 또는 한도 문제가 있을 때만 보조 주소를 한 줄에 하나씩 추가하세요. 저장한 주소가 실패하면 기본 무료 주소로 자동 대체됩니다.
-                </p>
-                <form onSubmit={handleSaveTrc20Rpc} className="space-y-3">
-                  <textarea
-                    value={trc20RpcUrls}
-                    onChange={(event) => setTrc20RpcUrls(event.target.value)}
-                    rows={3}
-                    placeholder="https://api.trongrid.io"
-                    className="w-full resize-y rounded-lg border border-[#26262B] bg-[#1C1C21] px-3 py-2.5 font-mono text-xs text-white outline-none focus:border-[#26A17B]"
-                  />
-                  <p className="text-[10px] text-[#8E8E93]">비워 두면 기본 무료 주소만 사용합니다. API 키는 이 칸에 저장하지 마세요.</p>
-                  {trc20RpcMsg && <MsgBox msg={trc20RpcMsg} />}
-                  <button
-                    type="submit"
-                    disabled={savingTrc20Rpc}
-                    className="flex w-full items-center justify-center space-x-2 rounded-lg bg-[#26A17B] py-3 text-sm font-bold text-white transition-colors hover:bg-[#208e60] disabled:opacity-50"
-                  >
-                    {savingTrc20Rpc ? <><RefreshCw size={14} className="animate-spin" /><span>저장 중...</span></> : <><Save size={14} /><span>TRC20 RPC 저장</span></>}
-                  </button>
-                </form>
-              </div>
-
-              <div className="bg-[#16161A] border border-[#26262B] rounded-2xl p-6 shadow-lg">
-                <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center mb-3">
-                  <Wallet size={16} className="mr-2 text-[#00D2FF]" />
-                  TRON 핫월렛 · USDT 모으기
-                </h4>
-                <p className="mb-4 text-[10px] leading-relaxed text-[#8E8E93]">
-                  회원 지갑에 TRX 가스비를 대납하고 TRC20 USDT를 받는 회사 지갑입니다. 지갑 모으기 화면에서 한도 설정, 온체인 검토와 수동 실행을 진행하세요.
-                </p>
-                <div className="mb-3 rounded-lg border border-[#26262B] bg-[#0C0C0E] p-3">
-                  <p className="text-[10px] font-bold text-[#8E8E93]">현재 TRON 핫월렛</p>
-                  <p className="mt-1 break-all font-mono text-xs text-[#00D2FF]">{tronHotWallet || "미설정"}</p>
-                </div>
-                <input
-                  type="password"
-                  value={tronPrivateKey}
-                  onChange={(event) => setTronPrivateKey(event.target.value)}
-                  placeholder="기존 TRON 개인키 가져오기 (선택)"
-                  className="mb-3 w-full rounded-lg border border-[#26262B] bg-[#1C1C21] px-3 py-2.5 font-mono text-xs text-white outline-none focus:border-[#00D2FF]"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" disabled={tronSetupSaving} onClick={() => void setupTronHotWallet("IMPORT")} className="rounded-lg border border-[#00D2FF]/40 py-2.5 text-xs font-bold text-[#00D2FF] disabled:opacity-50">개인키 가져오기</button>
-                  <button type="button" disabled={tronSetupSaving} onClick={() => void setupTronHotWallet("GENERATE")} className="rounded-lg bg-[#00D2FF] py-2.5 text-xs font-bold text-[#0B0E11] disabled:opacity-50">새 지갑 생성</button>
-                </div>
-                {tronSetupMsg && <MsgBox msg={tronSetupMsg} />}
-              </div>
-
               <div className="bg-[#16161A] border border-[#26262B] rounded-2xl p-6 shadow-lg">
                 <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center mb-6">
                   <Settings size={16} className="mr-2 text-[#FCD535]" />

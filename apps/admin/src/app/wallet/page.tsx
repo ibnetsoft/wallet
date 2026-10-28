@@ -1,4 +1,5 @@
 "use client";
+import WalletNetworkTabs, { type WalletNetwork } from "@/components/WalletNetworkTabs";
 import CompanyTrc20TransferPanel from "@/components/CompanyTrc20TransferPanel";
 
 import React, { useState, useEffect, useCallback } from "react";
@@ -30,7 +31,14 @@ interface VaultTransferLog {
 const MAX_COLD_TRANSFER_RATIO = 0.85;
 
 export default function WalletSweepPage() {
-  return <div className="space-y-8"><Trc20SweepPanel /><CompanyTrc20TransferPanel /><BscWalletSweepPage /></div>;
+  const [network, setNetwork] = useState<WalletNetwork>('TRC20');
+  return <div className="space-y-6">
+    <h2 className="text-2xl font-bold text-white">지갑 & 모으기 관리</h2>
+    <WalletNetworkTabs value={network} onChange={setNetwork} idPrefix="wallet-network" />
+    <div role="tabpanel" id={`wallet-network-panel-${network}`} aria-labelledby={`wallet-network-tab-${network}`} className="space-y-8">
+      {network === 'TRC20' ? <><Trc20SweepPanel /><CompanyTrc20TransferPanel /></> : <BscWalletSweepPage />}
+    </div>
+  </div>;
 }
 
 function BscWalletSweepPage() {
@@ -291,7 +299,7 @@ function BscWalletSweepPage() {
         <div className="text-xs text-[#EAECEF] leading-relaxed">
           <span className="font-bold text-[#FF9F0A]">[중요] </span>
           이 페이지의 모든 잔액과 지갑 주소는 <strong>DB의 실제 데이터</strong>입니다.
-          BSC·TRC20 모으기는 <strong>실제 블록체인 송금</strong>이며 회원의 앱 잔액을 유지합니다.
+          BSC 모으기는 <strong>실제 블록체인 송금</strong>이며 회원의 앱 잔액을 유지합니다.
           &nbsp;콜드 금고 이체는 별도로 수행한 송금의 기록만 저장합니다.
         </div>
       </div>
