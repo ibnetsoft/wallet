@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { Wallet, Info, ArrowDownRight, RefreshCw, CheckCircle } from "lucide-react";
 import { adminApi } from "@/lib/admin-path";
 
 type SweepRequest = { id:string; source:string; target:string; amount:string; gasTrx:string; status:string; gasTx:string|null; sweepTx:string|null; message:string|null };
@@ -16,7 +17,7 @@ const active = (status:string) => ['PENDING','GAS_FUNDED','SWEEPING'].includes(s
 const labels:Record<string,string> = {PENDING:'TRX 대납 확정 대기',GAS_FUNDED:'USDT 전송 준비',SWEEPING:'USDT 확정 대기',COMPLETED:'모으기 완료',FAILED:'실패',CANCELLED:'취소'};
 const inputClass = "w-full rounded-lg border border-[#36363B] bg-[#0C0C0E] p-2 text-sm text-white";
 
-export default function Trc20SweepPanel() {
+export default function Trc20SweepPanel({ children }: { children?: ReactNode }) {
   const [data,setData] = useState<Dashboard|null>(null);
   const [balanceScan,setBalanceScan] = useState<BalanceScan|null>(null);
   const [scanning,setScanning] = useState(true);
@@ -100,18 +101,28 @@ export default function Trc20SweepPanel() {
     setPreviews(previous=>previous.filter(item=>item.source!==preview.source));await refreshRequests();
   }
   return (
-    <section aria-labelledby="trc20-sweep-title" className="space-y-5 rounded-2xl border border-[#30D5C8]/40 bg-[#16161A] p-6">
+    <section aria-labelledby="trc20-sweep-title" className="space-y-8 font-sans min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 id="trc20-sweep-title" className="text-lg font-bold text-white">TRON · TRC20 USDT 모으기</h3>
+          <h3 id="trc20-sweep-title" className="text-2xl font-bold text-white tracking-tight flex items-center gap-2"><Wallet className="text-[#00D2FF] shrink-0" />TRC20 지갑 모으기</h3>
           <p className="mt-1 text-xs text-[#A5A5AD]">회원 주소의 실제 USDT를 TRON 회사 지갑으로 옮깁니다. 회원의 앱 잔액은 차감하지 않습니다.</p>
           <p className="mt-1 text-xs text-[#30D5C8]">한 번 실행하면 가스비 대납 → 확정 확인 → USDT 모으기 완료까지 서버가 자동 진행합니다.</p>
         </div>
-        <button disabled={busy || scanning} onClick={()=>void perform(load)} className="rounded-lg border border-[#36363B] px-3 py-2 text-xs text-white disabled:opacity-40">{scanning ? '온체인 잔액 조회 중…' : '잔액·내역 새로고침'}</button>
+        <button disabled={busy || scanning} onClick={()=>void perform(load)} className="flex items-center gap-1.5 rounded-lg bg-[#26262B] hover:bg-[#3A3A40] px-3 py-2 text-xs text-[#8E8E93] disabled:opacity-40"><RefreshCw size={13} className={scanning ? "animate-spin" : ""} />{scanning ? '온체인 잔액 조회 중…' : '잔액·내역 새로고침'}</button>
       </div>
+      <div className="flex items-start gap-3 p-4 bg-[#FF9F0A]/10 border border-[#FF9F0A]/30 rounded-xl">
+        <Info size={16} className="text-[#FF9F0A] shrink-0 mt-0.5" />
+        <p className="text-xs text-[#EAECEF] leading-relaxed"><strong className="text-[#FF9F0A]">[중요] </strong>잔액은 TRON 메인넷의 실제 조회값입니다. 모으기는 실제 블록체인 송금이며 회원의 앱 잔액을 유지합니다. TRX 대납부터 USDT 확정까지 서버가 자동 진행합니다.</p>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
       {data && <>
-        <div className="rounded-xl bg-[#0C0C0E] p-4 text-xs text-[#C8C8CE]">
-          <p>수신 회사 지갑</p><p className="mt-1 break-all font-mono text-[#30D5C8]">{data.settings.target || '미등록'}</p>
+        <div className="bg-[#16161A] border border-[#26262B] rounded-2xl p-6 shadow-lg space-y-5 min-w-0 order-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#26262B] pb-4">
+            <h4 className="text-sm font-bold text-white tracking-wider flex items-center gap-2"><ArrowDownRight size={18} className="text-[#00D2FF]" />1단계: 유저 지갑 ➔ 마스터 핫 지갑 모으기</h4>
+            <span className="text-[10px] font-bold px-2 py-0.5 bg-[#30D5C8]/10 text-[#30D5C8] rounded border border-[#30D5C8]/20">TRON TRC20</span>
+          </div>
+        <div className="p-4 bg-[#121215] rounded-xl border border-[#26262B] space-y-3 text-xs text-[#C8C8CE]">
+          <div className="flex flex-wrap justify-between gap-2 border-b border-[#26262B] pb-2"><p className="text-[10px] text-[#00D2FF] font-bold">통합 마스터 핫 지갑 정보</p><span className="text-[10px] px-2 py-0.5 bg-[#00D2FF]/10 text-[#00D2FF] rounded font-bold">USDT 수집 · TRX 대납</span></div><p className="text-[10px] text-[#8E8E93] font-bold">마스터 지갑 주소 (TRC20 USDT 수집 및 TRX 가스비 대납)</p><p className="mt-1 break-all font-mono text-[#30D5C8]">{data.settings.target || '미등록'}</p>
           {data.settings.issues.map(issue=><p key={issue} className="mt-2 text-[#FFB45A]">{issue}</p>)}
           <Link href="/settings" className="mt-2 inline-block text-[#00D2FF] underline">시스템 설정에서 TRON 회사 지갑 등록</Link>
         </div>
@@ -125,15 +136,15 @@ export default function Trc20SweepPanel() {
           <p className="mt-3 text-xs text-[#A5A5AD]">TRX는 주소 활성화·대역폭·에너지 비용에 사용됩니다. 검토 시 대납액과 회사 지갑의 최소 보유량을 확인합니다.</p>
           <button disabled={busy} onClick={()=>void perform(async()=>{await post({action:'CONFIGURE',enabled,maxFundingTrx:maxFunding,reserveTrx:reserve});setPreviews([]);await load();setMessage('TRC20 모으기 설정을 저장했습니다.');})} className="mt-3 rounded-lg bg-[#26262B] px-4 py-2 text-xs disabled:opacity-40">설정 저장</button>
         </details>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl bg-[#0C0C0E] p-4"><p className="text-xs text-[#A5A5AD]">모으기 가능 온체인 USDT</p><p className="mt-1 text-xl font-bold font-mono text-[#30D5C8]">{balanceScan ? `${balanceScan.totalUsdt} USDT` : scanning ? '조회 중…' : '조회 실패'}</p><p className="mt-1 text-xs text-[#A5A5AD]">잔액이 있는 TRON 지갑 {balanceScan?.wallets.length ?? '—'}개</p></div>
-          <div className="rounded-xl bg-[#0C0C0E] p-4 text-xs text-[#A5A5AD]"><p>TRC20 USDT 잔액이 0보다 큰 주소만 표시합니다.</p><p className="mt-2">{balanceScan ? `${balanceScan.totalWallets}개 중 ${balanceScan.checked}개 조회 완료 · ${new Date(balanceScan.checkedAt).toLocaleTimeString()}` : 'TRON 메인넷에서 각 주소의 실제 잔액을 확인합니다.'}</p></div>
+        <div className="grid gap-3 sm:grid-cols-2 p-4 bg-[#1C1C21] rounded-xl border border-[#FF9F0A]/30">
+          <div className="min-w-0"><p className="text-xs text-[#A5A5AD]">모으기 가능 온체인 USDT</p><p className="mt-1 text-xl font-extrabold font-mono text-white break-words">{balanceScan ? `${balanceScan.totalUsdt} USDT` : scanning ? '조회 중…' : '조회 실패'}</p><p className="mt-1 text-xs text-[#A5A5AD]">잔액이 있는 TRON 지갑 {balanceScan?.wallets.length ?? '—'}개</p></div>
+          <div className="min-w-0 text-xs text-[#8E8E93] sm:text-right"><p>TRC20 USDT 잔액이 0보다 큰 주소만 표시합니다.</p><p className="mt-2">{balanceScan ? `${balanceScan.totalWallets}개 중 ${balanceScan.checked}개 조회 완료 · ${new Date(balanceScan.checkedAt).toLocaleTimeString()}` : 'TRON 메인넷에서 각 주소의 실제 잔액을 확인합니다.'}</p></div>
         </div>
         {balanceScan && (balanceScan.failed+balanceScan.unchecked)>0 && <p role="status" className="text-xs text-[#FFB45A]">{balanceScan.failed+balanceScan.unchecked}개 지갑의 잔액을 확인하지 못했습니다. 합계와 목록은 조회에 성공한 주소만 포함합니다. 새로고침해 다시 확인하세요.</p>}
-        <div className="max-w-full overflow-x-auto rounded-xl border border-[#36363B]">
+        <div className="max-w-full max-h-72 overflow-auto">
           <table className="min-w-[680px] w-full text-left text-xs text-[#C8C8CE]">
             <caption className="p-3 text-left font-bold text-white">잔액이 있는 TRON 회원 지갑</caption>
-            <thead><tr className="border-t border-[#36363B]"><th className="p-3">회원</th><th className="p-3">TRON 주소</th><th className="p-3 text-right">온체인 USDT</th><th className="p-3 text-right">모으기</th></tr></thead>
+            <thead className="sticky top-0 bg-[#16161A]"><tr className="border-b border-[#26262B] text-[#8E8E93]"><th className="p-3">회원</th><th className="p-3">TRON 주소</th><th className="p-3 text-right">온체인 USDT</th><th className="p-3 text-right">모으기</th></tr></thead>
             <tbody>{balanceScan?.wallets.map(wallet=><tr key={wallet.id} className="border-t border-[#36363B]">
               <td className="p-3"><p className="font-bold text-white">{wallet.nickname || '—'}</p><p className="mt-1 text-[10px] text-[#A5A5AD]">{wallet.email}</p></td>
               <td className="p-3 font-mono text-[11px] text-[#30D5C8] whitespace-nowrap"><a href={`https://tronscan.org/#/address/${wallet.address}`} target="_blank" rel="noreferrer">{wallet.address}</a></td>
@@ -143,7 +154,7 @@ export default function Trc20SweepPanel() {
           </table>
           {(!balanceScan || balanceScan.wallets.length===0) && <p className="p-4 text-xs text-[#A5A5AD]">{scanning ? 'TRON 주소별 USDT 잔액을 조회하고 있습니다…' : !balanceScan ? '잔액을 조회하지 못했습니다. 새로고침해 주세요.' : balanceScan.failed+balanceScan.unchecked>0 ? '조회에 성공한 주소 중 잔액이 있는 지갑이 없습니다.' : '모을 USDT 잔액이 있는 TRON 회원 지갑이 없습니다.'}</p>}
         </div>
-        <button disabled={busy || scanning || !balanceScan?.wallets.length || Boolean(pending)} onClick={()=>void perform(()=>review(balanceScan!.wallets.map(wallet=>wallet.id)))} className="w-full rounded-xl bg-[#30D5C8] px-4 py-3 font-bold text-black disabled:opacity-40">{busy ? '처리 중…' : '잔액 지갑 전체 모으기 검토'}</button>
+        <button disabled={busy || scanning || !balanceScan?.wallets.length || Boolean(pending)} onClick={()=>void perform(()=>review(balanceScan!.wallets.map(wallet=>wallet.id)))} className="w-full rounded-xl bg-gradient-to-r from-[#00D2FF] to-[#BF5AF2] hover:opacity-90 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-[#00D2FF]/10 disabled:opacity-40">{busy ? '처리 중…' : '잔액 지갑 전체 모으기 검토'}</button>
         {pending && <p role="status" className="text-xs text-[#30D5C8]">{data.settings.enabled ? '서버에서 자동 처리 중입니다. 상태는 5초마다 갱신되며 화면을 닫아도 계속 진행합니다. 완료 후 다음 지갑을 모을 수 있습니다.' : '모으기가 비활성화되어 자동 처리를 일시 중지했습니다. 다시 활성화하면 기존 요청을 이어서 처리합니다.'}</p>}
         {previews.map(preview=><div key={preview.source} className="space-y-2 rounded-xl border border-[#30D5C8]/30 p-4 text-sm text-white">
           <p className="break-all text-xs">출발: {preview.source}</p><p className="break-all text-xs">수신: {preview.target}</p>
@@ -154,9 +165,10 @@ export default function Trc20SweepPanel() {
           {!data.settings.enabled && <p className="text-xs text-[#FFB45A]">설정에서 모으기를 활성화해야 실행할 수 있습니다.</p>}
           <button disabled={busy || !preview.token || !data.settings.enabled || Boolean(pending)} onClick={()=>void perform(()=>execute(preview))} className="rounded-lg bg-[#30D5C8] px-4 py-2 font-bold text-black disabled:opacity-40">검토한 수량 모으기 실행</button>
         </div>)}
-        <div className="overflow-x-auto">
+        </div>
+        <div className="bg-[#16161A] border border-[#26262B] rounded-2xl p-6 shadow-lg overflow-x-auto min-w-0 order-3 lg:col-span-2">
           <table className="w-full text-left text-xs text-[#C8C8CE]">
-            <caption className="mb-2 text-left font-bold text-white">TRC20 모으기 내역</caption>
+            <caption className="pb-4 text-left font-bold text-white"><span className="inline-flex items-center gap-2"><CheckCircle size={16} className="text-[#30D5C8]" />TRC20 모으기 내역</span></caption>
             <thead><tr><th className="p-2">수량·출발 주소</th><th className="p-2">상태</th><th className="p-2">온체인 내역</th><th className="p-2">진행</th></tr></thead>
             <tbody>{data.requests.map(row=><tr key={row.id} className="border-t border-[#36363B]">
               <td className="p-2">{row.amount} USDT<p className="max-w-52 break-all font-mono text-[10px]">{row.source}</p></td>
@@ -168,6 +180,8 @@ export default function Trc20SweepPanel() {
           {data.requests.length===0 && <p className="py-3 text-xs text-[#A5A5AD]">아직 모으기 요청이 없습니다.</p>}
         </div>
       </>}
+      <div className="min-w-0 order-2">{children}</div>
+      </div>
       {message && <p role="status" className="rounded-lg bg-[#0C0C0E] p-3 text-xs text-[#EAECEF]">{message}</p>}
     </section>
   );

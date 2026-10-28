@@ -36,7 +36,7 @@ export default function WalletSweepPage() {
     <h2 className="text-2xl font-bold text-white">지갑 & 모으기 관리</h2>
     <WalletNetworkTabs value={network} onChange={setNetwork} idPrefix="wallet-network" />
     <div role="tabpanel" id={`wallet-network-panel-${network}`} aria-labelledby={`wallet-network-tab-${network}`} className="space-y-8">
-      {network === 'TRC20' ? <><Trc20SweepPanel /><CompanyTrc20TransferPanel /></> : <BscWalletSweepPage />}
+      {network === 'TRC20' ? <Trc20SweepPanel><CompanyTrc20TransferPanel /></Trc20SweepPanel> : <BscWalletSweepPage />}
     </div>
   </div>;
 }
