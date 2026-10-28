@@ -48,6 +48,8 @@ class FakeChain extends TronSweepChain {
 class FakeDb {
   row=null;queries=[];enabled=true;maxFunding='15';
   async query(sql,params=[]){this.queries.push(sql);const rows=[];
+    if(sql.startsWith('SELECT id FROM public.company_trc20_usdt_transfers')||sql.startsWith("SELECT id FROM public.trc20_sweep_requests WHERE status IN"))return {rows:[]};
+    if(sql.includes('1950001'))return {rows:[{locked:true}]};
     if(sql.includes('SELECT key,value'))return {rows:[['tron_master_hot_wallet',master.address],['tron_master_hot_wallet_private_key',master.privateKey],['tron_energy_reserve_trx','50'],['tron_sweep_gas_fund_trx',this.maxFunding],['tron_sweep_enabled',String(this.enabled)]].map(([key,value])=>({key,value}))};
     if(sql.includes('SELECT w.id,w.user_id'))return {rows:params[0]===wallet.id?[wallet]:[]};
     if(sql.startsWith('SELECT * FROM public.trc20_sweep_requests'))return {rows:this.row && (params[0]===this.row.id || params[0]===this.row.idempotency_key)?[{...this.row}]:[]};
@@ -78,8 +80,8 @@ class WorkerDb extends FakeDb {
   workerOccupied=false;workerUnlocks=0;autoAttempts=0;
   async query(sql,params=[]) {
     if(sql.startsWith('SELECT value FROM public.system_settings'))return {rows:[{value:String(this.enabled)}]};
-    if(sql.includes('pg_try_advisory_lock'))return {rows:[{locked:!this.workerOccupied}]};
-    if(sql.includes('pg_advisory_unlock')){this.workerUnlocks++;return {rows:[{}]};}
+    if(sql.includes('pg_try_advisory_lock')&&!sql.includes('1950001'))return {rows:[{locked:!this.workerOccupied}]};
+    if(sql.includes('pg_advisory_unlock')&&!sql.includes('1950001')){this.workerUnlocks++;return {rows:[{}]};}
     if(sql.startsWith('SELECT id FROM public.trc20_sweep_requests'))return {rows:this.row && ['PENDING','GAS_FUNDED','SWEEPING'].includes(this.row.status) && !this.row.lease_token ? [{id:this.row.id}] : []};
     if(sql.includes('SET auto_attempt_count=auto_attempt_count+1')){this.autoAttempts++;return {rows:[]};}
     return super.query(sql,params);
@@ -229,4 +231,85 @@ test('expired signed transactions are only checked, never replaced or rebroadcas
   chain.sweepSolid=true;
   await runAutomaticSweeps(db,(client,id)=>advanceSweep(client,id,chain));
   assert.equal(db.row.status,'COMPLETED');
+});
+const company=require('../src/lib/company-trc20-transfer.ts');
+class CompanyDb extends FakeDb {
+  occupied=false;memberActive=false;
+  async query(sql,p=[]) {
+    if(sql.includes('1950001'))return {rows:[{locked:!this.occupied}]};
+    if(sql.startsWith("SELECT id FROM public.trc20_sweep_requests WHERE status IN"))return {rows:this.memberActive?[{id:randomUUID()}]:[]};
+    if(!sql.includes('company_trc20_usdt_transfers'))return super.query(sql,p);
+    if(sql.startsWith('SELECT *'))return {rows:this.row&&(!p.length||[this.row.id,this.row.idempotency_key].includes(p[0]))?[{...this.row}]:[]};
+    if(sql.startsWith('SELECT id')&&this.memberActive&&this.row?.status==='PENDING')return {rows:[]};
+    if(sql.startsWith('SELECT id'))return {rows:this.row&&['PENDING','BROADCAST'].includes(this.row.status)?[{id:this.row.id}]:[]};
+    if(sql.startsWith('INSERT')) {
+      if(this.row&&['PENDING','BROADCAST'].includes(this.row.status))throw Object.assign(new Error('active'),{code:'23505'});
+      this.row={id:randomUUID(),idempotency_key:p[0],source_address:p[2],target_address:p[3],amount_raw:p[4],fee_limit_sun:p[5],status:'PENDING',tx_hash:null,signed_tx:null,error_message:null,created_at:new Date().toISOString()};return {rows:[{id:this.row.id}]};
+    }
+    if(sql.includes("lease_until=now()+interval")){if(this.row.lease_token)return {rows:[]};this.row.lease_token=p[1];return {rows:[{...this.row}]};}
+    if(sql.includes('SET lease_token=NULL')){this.row.lease_token=null;return {rows:[]};}
+    assert.equal(this.row.lease_token,p[1]);
+    if(sql.includes("status='BROADCAST'"))Object.assign(this.row,{status:'BROADCAST',tx_hash:p[2],signed_tx:JSON.parse(p[3])});
+    if(sql.includes("status='COMPLETED'"))Object.assign(this.row,{status:'COMPLETED',signed_tx:null});
+    if(sql.includes("status='FAILED'"))this.row.status='FAILED';
+    if(sql.includes('error_message=$3'))this.row.error_message=p[2];
+    return {rows:[{...this.row}]};
+  }
+}
+class CompanyChain extends FakeChain {
+  balance=BigInt(1000000000);trx=BigInt(200000000);solid=false;db;
+  async tokenBalance(){return this.balance;}
+  async trxBalance(){return {balance:this.trx,activated:true};}
+  async broadcast(tx){assert.equal(this.db.row.tx_hash,tx.txID);assert.ok(this.db.row.signed_tx);await super.broadcast(tx);}
+  async confirmed(id){return this.solid?{id,blockNumber:123,receipt:{result:'SUCCESS'},log:[transferLog(master.address,member.address,BigInt(this.db.row.amount_raw))]}:{};}
+}
+async function companyIntent(db,chain,amount='900') {
+  chain.db=db;const preview=await company.previewCompanyTransfer(db,{address:member.address,amount},chain);
+  const input={token:preview.token,idempotencyKey:randomUUID(),confirmation:'SEND COMPANY TRC20 USDT'};
+  return {id:await company.createCompanyTransfer(db,input,randomUUID(),chain),input};
+}
+test('company exact 90% completes with durable idempotency after lost broadcast',async()=>{
+  const db=new CompanyDb(),chain=new CompanyChain();const {id,input}=await companyIntent(db,chain);
+  assert.equal(await company.createCompanyTransfer(db,input,randomUUID(),chain),id);
+  chain.failNext=true;await company.advanceCompanyTransfer(db,id,chain);
+  const hash=db.row.tx_hash;await company.advanceCompanyTransfer(db,id,chain);
+  assert.equal(chain.sweepSigned,1);assert.deepEqual(chain.broadcasts,[hash,hash]);
+  chain.solid=true;const result=await company.advanceCompanyTransfer(db,id,chain);
+  assert.equal(result.transfer.status,'COMPLETED');assert.equal(db.row.signed_tx,null);
+  assert.equal(JSON.stringify(result).includes('signed_tx'),false);
+});
+test('company invalid/over-limit amounts and insufficient TRX never sign',async()=>{
+  const db=new CompanyDb(),chain=new CompanyChain();
+  await assert.rejects(company.previewCompanyTransfer(db,{address:member.address,amount:'900.000001'},chain),/90%/);
+  for(const address of ['bad',master.address])await assert.rejects(company.previewCompanyTransfer(db,{address,amount:'1'},chain));
+  chain.trx=BigInt(59000000);await assert.rejects(company.previewCompanyTransfer(db,{address:member.address,amount:'1'},chain),/최소 보유량/);
+  assert.equal(chain.sweepSigned,0);assert.equal(db.row,null);
+});
+test('company fresh balance and shared lock prevent unsafe signing',async()=>{
+  const db=new CompanyDb(),chain=new CompanyChain();const {id}=await companyIntent(db,chain);
+  db.occupied=true;assert.equal((await company.advanceCompanyTransfer(db,id,chain)).busy,true);assert.equal(chain.sweepSigned,0);
+  db.occupied=false;chain.balance=BigInt(999999999);
+  assert.equal((await company.advanceCompanyTransfer(db,id,chain)).transfer.status,'FAILED');assert.equal(chain.sweepSigned,0);
+});
+test('company expired transaction is never replaced; concurrent intent is blocked',async()=>{
+  const db=new CompanyDb(),chain=new CompanyChain();const {id}=await companyIntent(db,chain);
+  await assert.rejects(companyIntent(db,chain,'1'),/진행 중/);
+  await company.advanceCompanyTransfer(db,id,chain);db.row.signed_tx.raw_data.expiration=Date.now()-1;
+  assert.equal((await company.runAutomaticCompanyTransfers(db,(client,id)=>company.advanceCompanyTransfer(client,id,chain))).checked,1);
+  assert.equal(chain.sweepSigned,1);assert.equal(chain.broadcasts.length,1);assert.equal(db.row.status,'BROADCAST');
+});
+test('company pending send yields to member collection without blocking its worker',async()=>{
+  const db=new CompanyDb(),chain=new CompanyChain();const {id}=await companyIntent(db,chain);
+  db.memberActive=true;
+  assert.equal((await company.advanceCompanyTransfer(db,id,chain)).transfer.status,'PENDING');
+  assert.equal(chain.sweepSigned,0);
+  assert.equal((await company.runAutomaticCompanyTransfers(db)).checked,0);
+  db.memberActive=false;await company.advanceCompanyTransfer(db,id,chain);assert.equal(chain.sweepSigned,1);
+});
+test('company quote tampering and balance drop before creation cannot create a send',async()=>{
+  const db=new CompanyDb(),chain=new CompanyChain();const quote=await company.previewCompanyTransfer(db,{address:member.address,amount:'900'},chain);
+  const input={token:quote.token,idempotencyKey:randomUUID(),confirmation:'SEND COMPANY TRC20 USDT'};
+  await assert.rejects(company.createCompanyTransfer(db,{...input,token:quote.token+'x'},randomUUID(),chain));
+  chain.balance=BigInt(999999999);await assert.rejects(company.createCompanyTransfer(db,input,randomUUID(),chain),/90%/);
+  assert.equal(db.row,null);assert.equal(chain.sweepSigned,0);
 });

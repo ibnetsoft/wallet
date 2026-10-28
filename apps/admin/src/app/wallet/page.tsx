@@ -1,4 +1,5 @@
 "use client";
+import CompanyTrc20TransferPanel from "@/components/CompanyTrc20TransferPanel";
 
 import React, { useState, useEffect, useCallback } from "react";
 import {
@@ -29,7 +30,7 @@ interface VaultTransferLog {
 const MAX_COLD_TRANSFER_RATIO = 0.85;
 
 export default function WalletSweepPage() {
-  return <div className="space-y-8"><Trc20SweepPanel /><BscWalletSweepPage /></div>;
+  return <div className="space-y-8"><Trc20SweepPanel /><CompanyTrc20TransferPanel /><BscWalletSweepPage /></div>;
 }
 
 function BscWalletSweepPage() {

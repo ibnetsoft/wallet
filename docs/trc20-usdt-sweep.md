@@ -123,3 +123,27 @@ occupied/disabled workers, lock release on failure, transient pre-signing RPC
 errors, and expired-transaction confirmation without duplicate broadcasts.
 Production probes must use no active requests and must not execute a real sweep
 merely to verify deployment.
+
+## Company TRC20 USDT external sends
+
+The admin wallet page includes a separate company external-send form. Only a
+SUPER_ADMIN can preview or approve a send. The source comes from server settings;
+only a validated TRON destination and six-decimal USDT quantity are accepted.
+
+Each send is limited to floor(current on-chain USDT balance * 90 / 100) in token
+units. Preview, creation, and signing recheck this rule. This is a per-send limit
+against the remaining balance, not a lifetime reserve of the original deposit.
+Company TRX minimum reserve remains enforced separately (currently 50 TRX).
+
+Migration `20261028033841_add_company_trc20_usdt_transfers.sql` creates a private
+RLS-protected outbox and extends the existing 15-second worker trigger. Company
+external sends continue independently of the member collection enable switch.
+Unique idempotency keys, one active intent per source, a shared company signer
+lock, persisted signed bytes, and exact confirmed USDT event matching prevent
+retries from signing replacement transactions. Expired uncertain transactions
+remain blocked awaiting their original receipt; investigate the TX before any
+manual recovery. No worker creates or approves a send automatically.
+
+The legacy BSC cold-vault record form and member withdrawals are unchanged.
+Verify with `node --test tests/trc20-sweep.test.cjs tests/company-usdt-policy.test.cjs`
+from apps/admin. Never execute a real company transfer just to test deployment.

@@ -1,3 +1,4 @@
+import { lockTronCompany,unlockTronCompany } from "./tron-company-lock";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { TronWeb, type Types } from "tronweb";
@@ -140,6 +141,23 @@ export async function createSweep(client: PoolClient, input: { token: string; id
 }
 
 export async function advanceSweep(client: PoolClient, id: string, chain = new TronSweepChain()) {
+  if(!await lockTronCompany(client)) {
+    const row=(await client.query<SweepRow>('SELECT * FROM public.trc20_sweep_requests WHERE id=$1',[id])).rows[0];
+    if(!row)throw new SweepError('모으기 요청을 찾지 못했습니다.',404);
+    return {request:publicSweep(row),busy:true};
+  }
+  try {
+    const outgoing=(await client.query("SELECT id FROM public.company_trc20_usdt_transfers WHERE status='BROADCAST' LIMIT 1")).rows[0];
+    if(outgoing) {
+      const row=(await client.query<SweepRow>('SELECT * FROM public.trc20_sweep_requests WHERE id=$1',[id])).rows[0];
+      if(!row)throw new SweepError('모으기 요청을 찾지 못했습니다.',404);
+      return {request:publicSweep(row),busy:true};
+    }
+    return await advanceSweepLocked(client,id,chain);
+  }
+  finally{await unlockTronCompany(client);}
+}
+async function advanceSweepLocked(client: PoolClient, id: string, chain: TronSweepChain) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new SweepError('올바른 요청을 선택하세요.');
   const token = randomUUID();
   const claimed = await client.query<SweepRow>(`UPDATE public.trc20_sweep_requests SET lease_token=$2,lease_until=now()+interval '90 seconds',updated_at=now()
