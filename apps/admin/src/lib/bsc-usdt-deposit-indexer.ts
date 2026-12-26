@@ -10,7 +10,7 @@ import {
 } from "ethers";
 import { Pool, type PoolClient } from "pg";
 import { getBscUsdtContract } from "./chain-config";
-import { BscDepositRpc, BscDepositRpcError, type DepositProvider } from "./bsc-deposit-rpc";
+import { BscDepositRpc, BscDepositRpcError, BscDepositRangeLimitError, type DepositProvider } from "./bsc-deposit-rpc";
 
 const BSC_MAINNET_CHAIN_ID = 56;
 const TRANSFER_TOPIC = id("Transfer(address,address,uint256)");
@@ -784,7 +784,7 @@ export function isDepositSyncMigrationError(error: unknown) {
 export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
   const startedAt = Date.now();
   const client = await pool.connect();
-  const provider = new BscDepositRpc();
+  let provider = new BscDepositRpc();
   let lockKey: string | null = null;
   let lockToken: string | null = null;
 
@@ -842,17 +842,24 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
     };
     const blockCache = new Map<number, Promise<CachedBlock>>();
     const recipientAddresses = Array.from(walletOwners.keys());
+    let effectiveBlockRange = settings.blockRange;
 
     const scanRange = async (rangeStart: number, rangeEnd: number) => {
-      const logs = await fetchTransferLogs(
-        provider,
-        runRpcRequest,
-        contractAddress,
-        recipientAddresses,
-        rangeStart,
-        rangeEnd,
-        settings.recipientBatchSize
-      );
+      let logs: TransferLog[];
+      while (true) {
+        try {
+          logs = await fetchTransferLogs(
+            provider, runRpcRequest, contractAddress, recipientAddresses,
+            rangeStart, rangeEnd, settings.recipientBatchSize
+          );
+          break;
+        } catch (error) {
+          if (!(error instanceof BscDepositRangeLimitError)
+            || error.maxBlocks >= rangeEnd - rangeStart + 1) throw error;
+          effectiveBlockRange = Math.min(effectiveBlockRange, error.maxBlocks);
+          rangeEnd = Math.min(rangeEnd, rangeStart + effectiveBlockRange - 1);
+        }
+      }
 
       await processTransferLogs({
         client,
@@ -867,6 +874,7 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
         contractAddress,
         result,
       });
+      return rangeEnd;
     };
 
     const backfillNearHead = lastScannedBlock !== null
@@ -883,8 +891,9 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
       // Leave time for the final RPC/transaction and lock release before the
       // 30-second pg_net caller timeout. Resume only from completed ranges.
       while (liveRangeStart <= safeHead && Date.now() - startedAt < 18_000) {
-        const liveRangeEnd = Math.min(liveRangeStart + settings.blockRange - 1, safeHead);
-        await scanRange(liveRangeStart, liveRangeEnd);
+        const liveRangeEnd = await scanRange(
+          liveRangeStart, Math.min(liveRangeStart + effectiveBlockRange - 1, safeHead)
+        );
         await saveCursor(client, recentCursorKey, liveRangeEnd);
         result.liveRangesScanned += 1;
         result.rangesScanned += 1;
@@ -901,12 +910,16 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
 
     let rangeStart = nextBlock;
     let backfillRangesScanned = 0;
+    // Retry configured archive providers independently: a small-window provider
+    // rejected by the recent fast scan may still serve historical five-block logs.
+    provider.destroy();
+    provider = new BscDepositRpc(undefined, undefined, true);
     while (rangeStart <= safeHead
       && backfillRangesScanned < settings.maxRangesPerRun
       && Date.now() - startedAt < 18_000) {
-      const rangeEnd = Math.min(rangeStart + settings.blockRange - 1, safeHead);
+      let rangeEnd = Math.min(rangeStart + effectiveBlockRange - 1, safeHead);
       try {
-        await scanRange(rangeStart, rangeEnd);
+        rangeEnd = await scanRange(rangeStart, rangeEnd);
       } catch (error) {
         // An archive-only outage must not roll back successful recent polling.
         // Expose the incomplete backfill explicitly; never jump its cursor.

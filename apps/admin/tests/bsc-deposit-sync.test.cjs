@@ -9,7 +9,7 @@ require.extensions['.ts'] = (m, f) => {
   if (f.endsWith('bsc-usdt-deposit-indexer.ts')) source += '\nexport const testCreditTransferLog = creditTransferLog;';
   m._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, f);
 };
-const { BscDepositRpc, BscDepositRpcError } = require('../src/lib/bsc-deposit-rpc.ts');
+const { BscDepositRpc, BscDepositRpcError, BscDepositRangeLimitError } = require('../src/lib/bsc-deposit-rpc.ts');
 const config = require('../src/lib/chain-config.ts');
 
 function fakeProvider({ chainId = '0x38', logs = [], failLogs = false } = {}) {
@@ -43,6 +43,17 @@ test('RPC outage is a sanitized retryable 503, never a successful empty log rang
   await assert.rejects(rpc.getLogs({}), error => error instanceof BscDepositRpcError && error.statusCode === 503 && !error.message.includes('API_KEY'));
   rpc.destroy();
 });
+test('historical scanning retains a five-block archive provider instead of failing over', async () => {
+  const primary = fakeProvider();
+  primary.getLogs = async filter => {
+    if (filter.toBlock-filter.fromBlock+1>5) throw new Error('eth_getLogs is limited to a 5-block range');
+    return [];
+  };
+  const rpc=new BscDepositRpc(['a'],()=>primary,true);
+  await assert.rejects(rpc.getLogs({fromBlock:10,toBlock:100}), error=>error instanceof BscDepositRangeLimitError && error.maxBlocks===5);
+  assert.deepEqual(await rpc.getLogs({fromBlock:10,toBlock:14}),[]);
+  rpc.destroy();
+});
 test('deposit defaults use a log-capable mainnet RPC and ignore browser testnet settings', () => {
   const names = ['BSC_DEPOSIT_RPC_URL','BSC_RPC_URL','BNB_TRANSFER_RPC_URL','BSC_DEPOSIT_RPC_FALLBACK_URLS','NEXT_PUBLIC_BSC_RPC_URL'];
   const saved = names.map(name => process.env[name]);
@@ -60,7 +71,7 @@ let chain;
 const originalLoad = Module._load;
 Module._load = function(name, ...args) {
   if (name === 'pg') return { Pool: class { async connect() { return database; } } };
-  if (name === './bsc-deposit-rpc' && args[0]?.filename.endsWith('bsc-usdt-deposit-indexer.ts')) return { BscDepositRpcError, BscDepositRpc: class { constructor() { return chain; } } };
+  if (name === './bsc-deposit-rpc' && args[0]?.filename.endsWith('bsc-usdt-deposit-indexer.ts')) return { BscDepositRpcError, BscDepositRangeLimitError, BscDepositRpc: class { constructor() { return chain; } } };
   return originalLoad.call(this, name, ...args);
 };
 const { syncBscUsdtDeposits, testCreditTransferLog } = require('../src/lib/bsc-usdt-deposit-indexer.ts');
@@ -134,4 +145,23 @@ test('archive outage preserves historical cursor while completed recent polling 
   assert.ok(result.liveRangesScanned>0);
   assert.ok(saved.length>0 && saved.every(([key])=>key.endsWith(':live')));
   assert.equal(saved.at(-1)[1],9988);
+});
+test('reduced archive ranges save their actual ends and scan without gaps', async () => {
+  const saved=[]; const scanned=[];
+  database={async query(sql,params=[]){
+    if(sql.includes('INSERT INTO public.bsc_usdt_deposit_sync_locks'))return {rows:[{lock_token:params[1]}]};
+    if(sql.includes('FROM public.user_wallets'))return {rows:[{user_id:'user-1',address:recipient,created_at:new Date(1000)}]};
+    if(sql.includes('FROM public.assets'))return {rows:[{id:2,decimals:18}]};
+    if(sql.includes('SELECT last_scanned_block'))return {rows:[{last_scanned_block:10}]};
+    if(sql.includes('INSERT INTO public.chain_sync_cursors'))saved.push(params[1]);
+    return {rows:[]};
+  },release(){}};
+  chain=fakeProvider();chain.getLogs=async filter=>{
+    if(filter.toBlock-filter.fromBlock+1>5)throw new BscDepositRangeLimitError(5);
+    scanned.push([filter.fromBlock,filter.toBlock]);return [];
+  };
+  const result=await syncBscUsdtDeposits();
+  assert.equal(result.status,'completed');assert.equal(saved[0],15);assert.equal(saved.at(-1),88);
+  for(let i=1;i<scanned.length;i++)assert.equal(scanned[i][0],scanned[i-1][1]+1);
+  assert.deepEqual(saved,scanned.map(range=>range[1]));
 });
