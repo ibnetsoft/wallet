@@ -9,22 +9,28 @@ The admin application indexes confirmed BSC mainnet USDT `Transfer` logs sent to
 3. Configure these server-only Vercel environment variables for the admin project:
 
 ```dotenv
-BSC_RPC_URL=https://bsc-dataseed.binance.org
+BSC_DEPOSIT_RPC_URL=https://bsc-rpc.publicnode.com
 USDT_CONTRACT_ADDRESS=0x55d398326f99059fF775485246999027B3197955
 BSC_DEPOSIT_CONFIRMATIONS=12
-BSC_DEPOSIT_SCAN_BLOCK_RANGE=5
+BSC_DEPOSIT_SCAN_BLOCK_RANGE=1000
 BSC_DEPOSIT_MAX_RANGES_PER_RUN=50
 BSC_DEPOSIT_RPC_MIN_INTERVAL_MS=150
-BSC_DEPOSIT_LIVE_LOOKBACK_BLOCKS=300
+BSC_DEPOSIT_LIVE_LOOKBACK_BLOCKS=5000
 ```
 
 `BSC_DEPOSIT_RPC_URL` may be set instead of `BSC_RPC_URL` when deposit indexing needs a dedicated RPC endpoint. Either value must be BSC **mainnet** (chain ID `56`). The indexer intentionally ignores `NEXT_PUBLIC_BSC_RPC_URL`, so a browser testnet setting cannot be used for live deposits.
 
-`BSC_DEPOSIT_RPC_MIN_INTERVAL_MS` spaces requests to a shared RPC provider. Keep the default `150` ms when using the current QuickNode endpoint, which has a 15-request-per-second limit. Its Discover plan also restricts `eth_getLogs` to a five-block window, so keep `BSC_DEPOSIT_SCAN_BLOCK_RANGE=5` unless the provider plan changes.
+`BSC_DEPOSIT_RPC_MIN_INTERVAL_MS` spaces requests to a shared RPC provider (default `150` ms). Binance public dataseed endpoints disable `eth_getLogs` and must not be the only deposit RPC. The indexer now uses PublicNode as its default and last fallback; configured server RPCs remain first. Add comma-separated server-only `BSC_DEPOSIT_RPC_FALLBACK_URLS` for additional log-capable providers. Each candidate must return chain ID 56 before any logs are trusted. Requests time out after three seconds; a failing endpoint is skipped for the rest of that run. Upstream errors/URLs containing API credentials are never returned or logged by the fallback.
 
-While the historical cursor is behind, a separate recent-block cursor scans the latest `BSC_DEPOSIT_LIVE_LOOKBACK_BLOCKS` (300 by default). That means a new deposit is credited promptly even when an older backfill is still running; the on-chain event key prevents the later backfill from crediting it again.
+Remove obsolete five-block range overrides when using a provider that supports larger windows. Five-block windows cannot keep up with a five-minute schedule. Defaults are now 1,000 blocks per range and at most 50 historical ranges per run. Before starting each range the indexer checks its 18-second work budget, saves only fully processed ranges, and returns `status: partial` when more work remains. Later runs resume from the durable cursor; RPC errors return retryable HTTP 503 without advancing an unread range.
+
+If recent scanning completes but historical RPC access fails, the response explicitly reports `status: partial` and `backfillError`; the admin screen displays the archive RPC warning. The historical cursor remains unchanged while recent deposits continue polling. During the December 26 check, PublicNode accepted recent logs but returned HTTP 403 (`Archive requests require a personal token`) for the August historical cursor. Supply an authenticated archive-capable endpoint using the server-only deposit RPC variables to complete that backlog; do not interpret a recent-only successful run as a completed historical reconciliation.
+
+While the historical cursor is behind, a separate recent-block cursor scans the latest `BSC_DEPOSIT_LIVE_LOOKBACK_BLOCKS` (5,000 by default, covering more than one five-minute cron interval). The on-chain event key prevents the later backfill from crediting recent deposits again. Historical backfill is incremental: a successful run does not mean every old block has already been scanned. Never reset the historical cursor to head to clear a backlog.
 
 The existing Supabase internal scheduler reuses `hongbou_admin_cron_url` and `hongbou_admin_cron_secret`. Applying the second migration schedules `/api/cron/bsc-usdt-deposit-sync` every five minutes. This avoids adding a Vercel Cron plan dependency.
+
+The deployed admin transport includes the Next base path (`/admin/api/cron/bsc-usdt-deposit-sync`); HMAC signs the canonical handler path without `/admin`. Apply `20261226060322_fix_admin_auto_draw_cron_base_path.sql` to correct the shared Vault URL on older deployments.
 
 ## Historical Deposits
 

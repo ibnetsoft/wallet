@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isCronRequest } from "@/lib/cron-auth";
+import { BscDepositRpcError } from "@/lib/bsc-deposit-rpc";
 import {
   DepositSyncError,
   isDepositSyncMigrationError,
@@ -11,7 +12,7 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 function syncErrorResponse(error: unknown) {
-  if (error instanceof DepositSyncError) {
+  if (error instanceof DepositSyncError || error instanceof BscDepositRpcError) {
     return NextResponse.json({ success: false, error: error.message }, { status: error.statusCode });
   }
 

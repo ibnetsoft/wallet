@@ -10,6 +10,7 @@ export const DEFAULT_BSC_MAINNET_USDT_CONTRACT =
   "0x55d398326f99059fF775485246999027B3197955";
 const BSC_MAINNET_CHAIN_ID = 56;
 const DEFAULT_BSC_READ_TIMEOUT_MS = 5_000;
+export const DEFAULT_BSC_DEPOSIT_RPC_URL = "https://bsc-rpc.publicnode.com";
 
 // Keep admin chain settings centralized so Vercel monorepo deploys always include this path.
 
@@ -25,6 +26,16 @@ export function getBscRpcUrl() {
     || normalizedSetting(process.env.NEXT_PUBLIC_BSC_RPC_URL)
     || DEFAULT_BSC_MAINNET_RPC_URL
   );
+}
+
+// Binance's public dataseed endpoints disable eth_getLogs. Deposit indexing
+// needs its own log-capable fallback, independent of balance/signing RPCs.
+export function getBscDepositRpcUrls() {
+  const fallbacks = normalizedSetting(process.env.BSC_DEPOSIT_RPC_FALLBACK_URLS)
+    .split(",")
+    .map((value) => normalizedSetting(value))
+    .filter(Boolean);
+  return [...new Set([getBscDepositRpcUrl(), ...fallbacks, DEFAULT_BSC_DEPOSIT_RPC_URL])];
 }
 
 export function getBscReadRpcUrls() {
@@ -53,7 +64,7 @@ export function getBscDepositRpcUrl() {
     normalizedSetting(process.env.BSC_DEPOSIT_RPC_URL)
     || normalizedSetting(process.env.BSC_RPC_URL)
     || normalizedSetting(process.env.BNB_TRANSFER_RPC_URL)
-    || DEFAULT_BSC_MAINNET_RPC_URL
+    || DEFAULT_BSC_DEPOSIT_RPC_URL
   );
 }
 

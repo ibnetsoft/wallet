@@ -9,7 +9,8 @@ import {
   zeroPadValue,
 } from "ethers";
 import { Pool, type PoolClient } from "pg";
-import { getBscDepositRpcUrl, getBscUsdtContract } from "@/lib/chain-config";
+import { getBscUsdtContract } from "./chain-config";
+import { BscDepositRpc, BscDepositRpcError, type DepositProvider } from "./bsc-deposit-rpc";
 
 const BSC_MAINNET_CHAIN_ID = 56;
 const TRANSFER_TOPIC = id("Transfer(address,address,uint256)");
@@ -54,7 +55,7 @@ type SyncSettings = {
 type RpcRequestRunner = <T>(request: () => Promise<T>) => Promise<T>;
 
 export type BscUsdtDepositSyncResult = {
-  status: "completed" | "locked" | "no_wallets" | "waiting_confirmations";
+  status: "completed" | "partial" | "locked" | "no_wallets" | "waiting_confirmations";
   chainId: number;
   safeHead: number | null;
   fromBlock: number | null;
@@ -66,6 +67,7 @@ export type BscUsdtDepositSyncResult = {
   duplicatesSkipped: number;
   beforeWalletCreationSkipped: number;
   liveRangesScanned: number;
+  backfillError: string | null;
 };
 
 export class DepositSyncError extends Error {
@@ -109,10 +111,9 @@ function readOptionalStartBlock() {
 function getSyncSettings(): SyncSettings {
   return {
     confirmations: readIntegerSetting("BSC_DEPOSIT_CONFIRMATIONS", 12, 1, 500),
-    // The configured QuickNode Discover endpoint accepts eth_getLogs windows
-    // of at most five blocks. More small ranges per run keeps the scan ahead
-    // of BSC's block rate without exceeding that provider limit.
-    blockRange: readIntegerSetting("BSC_DEPOSIT_SCAN_BLOCK_RANGE", 5, 1, 2_000),
+    // Tiny five-block windows could never catch up with a five-minute cron.
+    // A configured provider's range limit now fails over to a log-capable RPC.
+    blockRange: readIntegerSetting("BSC_DEPOSIT_SCAN_BLOCK_RANGE", 1_000, 1, 2_000),
     maxRangesPerRun: readIntegerSetting("BSC_DEPOSIT_MAX_RANGES_PER_RUN", 50, 1, 100),
     recipientBatchSize: readIntegerSetting("BSC_DEPOSIT_RECIPIENT_BATCH_SIZE", 50, 1, 100),
     rpcMinimumIntervalMs: readIntegerSetting(
@@ -125,7 +126,7 @@ function getSyncSettings(): SyncSettings {
     // to credit new deposits without waiting for the old cursor to reach head.
     liveLookbackBlocks: readIntegerSetting(
       "BSC_DEPOSIT_LIVE_LOOKBACK_BLOCKS",
-      300,
+      5_000,
       20,
       5_000
     ),
@@ -207,6 +208,7 @@ function emptyResult(
     duplicatesSkipped: 0,
     beforeWalletCreationSkipped: 0,
     liveRangesScanned: 0,
+    backfillError: null,
   };
 }
 
@@ -370,7 +372,7 @@ async function releaseSyncLock(client: PoolClient, key: string, token: string) {
 }
 
 async function findBlockAtOrBeforeTimestamp(
-  provider: JsonRpcProvider,
+  provider: DepositProvider,
   runRpcRequest: RpcRequestRunner,
   upperBound: number,
   targetTimestampMs: number
@@ -399,7 +401,7 @@ async function findBlockAtOrBeforeTimestamp(
 }
 
 async function determineInitialStartBlock(
-  provider: JsonRpcProvider,
+  provider: DepositProvider,
   runRpcRequest: RpcRequestRunner,
   safeHead: number,
   walletOwners: Map<string, WalletOwner>,
@@ -429,7 +431,7 @@ async function determineInitialStartBlock(
 type TransferLog = Awaited<ReturnType<JsonRpcProvider["getLogs"]>>[number];
 
 async function fetchTransferLogs(
-  provider: JsonRpcProvider,
+  provider: DepositProvider,
   runRpcRequest: RpcRequestRunner,
   contractAddress: string,
   recipientAddresses: string[],
@@ -462,7 +464,7 @@ async function fetchTransferLogs(
 }
 
 async function resolveBlock(
-  provider: JsonRpcProvider,
+  provider: DepositProvider,
   runRpcRequest: RpcRequestRunner,
   blockCache: Map<number, Promise<CachedBlock>>,
   blockNumber: number,
@@ -509,7 +511,7 @@ async function creditTransferLog({
   contractAddress,
 }: {
   client: PoolClient;
-  provider: JsonRpcProvider;
+  provider: DepositProvider;
   runRpcRequest: RpcRequestRunner;
   blockCache: Map<number, Promise<CachedBlock>>;
   log: TransferLog;
@@ -733,7 +735,7 @@ async function processTransferLogs({
   result,
 }: {
   client: PoolClient;
-  provider: JsonRpcProvider;
+  provider: DepositProvider;
   runRpcRequest: RpcRequestRunner;
   blockCache: Map<number, Promise<CachedBlock>>;
   logs: TransferLog[];
@@ -780,16 +782,13 @@ export function isDepositSyncMigrationError(error: unknown) {
 }
 
 export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
+  const startedAt = Date.now();
   const client = await pool.connect();
+  const provider = new BscDepositRpc();
   let lockKey: string | null = null;
   let lockToken: string | null = null;
 
   try {
-    const rpcUrl = getBscDepositRpcUrl().trim();
-    if (!rpcUrl) {
-      throw new DepositSyncError("BSC RPC URL is not configured.", 503);
-    }
-
     const configuredContract = getBscUsdtContract().trim();
     if (!isAddress(configuredContract)) {
       throw new DepositSyncError("The configured BSC USDT contract address is invalid.", 503);
@@ -797,7 +796,6 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
     const contractAddress = getAddress(configuredContract);
 
     const settings = getSyncSettings();
-    const provider = new JsonRpcProvider(rpcUrl);
     const runRpcRequest = createRpcRequestRunner(settings.rpcMinimumIntervalMs);
     const network = await runRpcRequest(() => provider.getNetwork());
     const chainId = Number(network.chainId);
@@ -873,6 +871,7 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
 
     const backfillNearHead = lastScannedBlock !== null
       && lastScannedBlock >= safeHead - settings.liveLookbackBlocks;
+    let recentScanComplete = false;
     if (!backfillNearHead) {
       const recentCursorKey = liveCursorKey(chainId, contractAddress);
       const lastLiveScannedBlock = await loadCursor(client, recentCursorKey);
@@ -881,7 +880,9 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
         ? liveFloor
         : Math.max(liveFloor, lastLiveScannedBlock + 1);
 
-      while (liveRangeStart <= safeHead) {
+      // Leave time for the final RPC/transaction and lock release before the
+      // 30-second pg_net caller timeout. Resume only from completed ranges.
+      while (liveRangeStart <= safeHead && Date.now() - startedAt < 18_000) {
         const liveRangeEnd = Math.min(liveRangeStart + settings.blockRange - 1, safeHead);
         await scanRange(liveRangeStart, liveRangeEnd);
         await saveCursor(client, recentCursorKey, liveRangeEnd);
@@ -889,6 +890,8 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
         result.rangesScanned += 1;
         liveRangeStart = liveRangeEnd + 1;
       }
+      if (liveRangeStart <= safeHead) result.status = "partial";
+      recentScanComplete = liveRangeStart > safeHead;
     }
 
     if (nextBlock > safeHead) {
@@ -898,9 +901,20 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
 
     let rangeStart = nextBlock;
     let backfillRangesScanned = 0;
-    while (rangeStart <= safeHead && backfillRangesScanned < settings.maxRangesPerRun) {
+    while (rangeStart <= safeHead
+      && backfillRangesScanned < settings.maxRangesPerRun
+      && Date.now() - startedAt < 18_000) {
       const rangeEnd = Math.min(rangeStart + settings.blockRange - 1, safeHead);
-      await scanRange(rangeStart, rangeEnd);
+      try {
+        await scanRange(rangeStart, rangeEnd);
+      } catch (error) {
+        // An archive-only outage must not roll back successful recent polling.
+        // Expose the incomplete backfill explicitly; never jump its cursor.
+        if (!(error instanceof BscDepositRpcError) || !recentScanComplete) throw error;
+        result.status = "partial";
+        result.backfillError = error.message;
+        break;
+      }
 
       await saveCursor(client, lockKey, rangeEnd);
       result.rangesScanned += 1;
@@ -908,9 +922,11 @@ export async function syncBscUsdtDeposits(): Promise<BscUsdtDepositSyncResult> {
       rangeStart = rangeEnd + 1;
       backfillRangesScanned += 1;
     }
+    if (rangeStart <= safeHead) result.status = "partial";
 
     return result;
   } finally {
+    provider.destroy();
     if (lockKey && lockToken) {
       await releaseSyncLock(client, lockKey, lockToken).catch(() => undefined);
     }

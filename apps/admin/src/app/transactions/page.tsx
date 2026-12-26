@@ -34,6 +34,7 @@ interface SyncResult {
   credited: number;
   legacyCreditsRecorded: number;
   duplicatesSkipped: number;
+  backfillError?: string | null;
 }
 
 function assetDisplayName(asset: string) {
@@ -126,6 +127,9 @@ export default function TransactionsPage() {
             + " events checked, "
             + result.rangesScanned
             + " block ranges scanned."
+            + (result.backfillError
+              ? " 최근 입금 조회 완료. 과거 입금 재검색은 아카이브 RPC 연결 대기 중입니다."
+              : result.status === "partial" ? " 남은 과거 구간은 다음 실행에서 계속 조회합니다." : "")
       );
       await fetchTransactions();
     } catch (error) {

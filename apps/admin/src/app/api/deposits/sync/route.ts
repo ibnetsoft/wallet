@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/admin-auth";
+import { BscDepositRpcError } from "@/lib/bsc-deposit-rpc";
 import {
   DepositSyncError,
   isDepositSyncMigrationError,
@@ -24,7 +25,7 @@ function isSameOriginRequest(request: Request) {
 }
 
 function syncErrorResponse(error: unknown) {
-  if (error instanceof DepositSyncError) {
+  if (error instanceof DepositSyncError || error instanceof BscDepositRpcError) {
     return NextResponse.json({ success: false, error: error.message }, { status: error.statusCode });
   }
 
