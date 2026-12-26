@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Pool } from "pg";
 import { createCronUrl, isCronRequest } from "@/lib/cron-auth";
+import { adminApi } from "@/lib/admin-path";
 import { getBeijingToday, reopenRoundsForNewDay } from "@/lib/game-rounds";
 
 const pool = new Pool({
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
       [currentTime, today]
     );
 
-    const drawUrl = createCronUrl(new URL("/api/game-rounds/draw", request.url)).toString();
+    const drawUrl = createCronUrl(new URL(adminApi("/api/game-rounds/draw"), request.url)).toString();
     const results: Array<{ roundNumber: number; success: boolean; error?: string }> = [];
     for (const round of rounds.rows) {
       const response = await fetch(drawUrl, {

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { stripAdminBasePath } from "./admin-path";
 
 const MAX_SIGNATURE_AGE_MS = 3 * 60 * 1000;
 const CRON_SECRET_KEY = ["CRON", "SECRET"].join("_");
@@ -55,6 +56,7 @@ export function createCronUrl(url: URL) {
 
   const timestamp = Date.now().toString();
   url.searchParams.set("cron_ts", timestamp);
-  url.searchParams.set("cron_sig", signPath(url.pathname, timestamp, secret));
+  // HTTP routing needs /admin, but Next removes its basePath in route handlers.
+  url.searchParams.set("cron_sig", signPath(stripAdminBasePath(url.pathname), timestamp, secret));
   return url;
 }
